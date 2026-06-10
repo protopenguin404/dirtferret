@@ -442,6 +442,132 @@ void DomBridge::text(int node_id,
 }
 
 // ---------------------------------------------------------------------------
+// Activation
+// ---------------------------------------------------------------------------
+
+void DomBridge::dispatch_click(double x, double y,
+                               std::function<void(bool)> done) {
+    auto move_params = CefDictionaryValue::Create();
+    move_params->SetString("type", "mouseMoved");
+    move_params->SetDouble("x", x);
+    move_params->SetDouble("y", y);
+    move_params->SetString("button", "none");
+
+    send_cdp("Input.dispatchMouseEvent", move_params,
+        [this, x, y, cb = std::move(done)](
+            bool move_ok, CefRefPtr<CefDictionaryValue>) mutable {
+            if (!move_ok) {
+                std::cerr << "[dom] activate failed: mouseMoved\n";
+                cb(false);
+                return;
+            }
+
+            auto press_params = CefDictionaryValue::Create();
+            press_params->SetString("type", "mousePressed");
+            press_params->SetDouble("x", x);
+            press_params->SetDouble("y", y);
+            press_params->SetString("button", "left");
+            press_params->SetInt("buttons", 1);
+            press_params->SetInt("clickCount", 1);
+
+            send_cdp("Input.dispatchMouseEvent", press_params,
+                [this, x, y, cb2 = std::move(cb)](
+                    bool press_ok, CefRefPtr<CefDictionaryValue>) mutable {
+                    if (!press_ok) {
+                        std::cerr << "[dom] activate failed: mousePressed\n";
+                        cb2(false);
+                        return;
+                    }
+
+                    auto release_params = CefDictionaryValue::Create();
+                    release_params->SetString("type", "mouseReleased");
+                    release_params->SetDouble("x", x);
+                    release_params->SetDouble("y", y);
+                    release_params->SetString("button", "left");
+                    release_params->SetInt("buttons", 0);
+                    release_params->SetInt("clickCount", 1);
+
+                    send_cdp("Input.dispatchMouseEvent", release_params,
+                        [cb3 = std::move(cb2)](
+                            bool release_ok,
+                            CefRefPtr<CefDictionaryValue>) mutable {
+                            if (!release_ok) {
+                                std::cerr << "[dom] activate failed: "
+                                             "mouseReleased\n";
+                            }
+                            cb3(release_ok);
+                        });
+                });
+        });
+}
+
+void DomBridge::activate_node(int node_id, std::function<void(bool)> done) {
+    auto scroll_params = CefDictionaryValue::Create();
+    scroll_params->SetInt("nodeId", node_id);
+
+    send_cdp("DOM.scrollIntoViewIfNeeded", scroll_params,
+        [this, node_id, cb = std::move(done)](
+            bool scroll_ok, CefRefPtr<CefDictionaryValue>) mutable {
+            if (!scroll_ok) {
+                std::cerr << "[dom] activate failed: scrollIntoViewIfNeeded"
+                          << " (node " << node_id << " gone?)\n";
+                cb(false);
+                return;
+            }
+
+            auto quad_params = CefDictionaryValue::Create();
+            quad_params->SetInt("nodeId", node_id);
+
+            send_cdp("DOM.getContentQuads", quad_params,
+                [this, node_id, cb2 = std::move(cb)](
+                    bool quads_ok,
+                    CefRefPtr<CefDictionaryValue> result) mutable {
+                    // Inline nodes can span lines and produce several quads;
+                    // take the first one with visible area.
+                    DirtyRect rect = {0, 0, 0, 0};
+                    if (quads_ok && result && result->HasKey("quads")) {
+                        auto quads = result->GetList("quads");
+                        for (size_t i = 0; quads && i < quads->GetSize(); ++i) {
+                            DirtyRect r = box_model_to_rect(quads->GetList(i));
+                            if (r.width > 0 && r.height > 0) {
+                                rect = r;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (rect.width > 0 && rect.height > 0) {
+                        double x = rect.x + rect.width / 2.0;
+                        double y = rect.y + rect.height / 2.0;
+                        std::cerr << "[dom] activate node=" << node_id
+                                  << " point=(" << x << "," << y << ")\n";
+                        dispatch_click(x, y, std::move(cb2));
+                        return;
+                    }
+
+                    // Fallback: fresh box model (quads missing or degenerate).
+                    bounds(node_id,
+                        [this, node_id, cb3 = std::move(cb2)](
+                            DirtyRect r) mutable {
+                            if (r.width == 0 || r.height == 0) {
+                                std::cerr << "[dom] activate failed: no "
+                                             "visible geometry for node "
+                                          << node_id << "\n";
+                                cb3(false);
+                                return;
+                            }
+                            double x = r.x + r.width / 2.0;
+                            double y = r.y + r.height / 2.0;
+                            std::cerr << "[dom] activate node=" << node_id
+                                      << " point=(" << x << "," << y
+                                      << ") via boxModel fallback\n";
+                            dispatch_click(x, y, std::move(cb3));
+                        });
+                });
+        });
+}
+
+// ---------------------------------------------------------------------------
 // Visual rendering
 // ---------------------------------------------------------------------------
 

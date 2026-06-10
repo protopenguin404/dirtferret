@@ -475,8 +475,16 @@ public:
   }
 
   kj::Promise<void> cursorActivate(CursorActivateContext context) override {
-    engine_.cursor_activate(context.getParams().getBufferId());
-    return kj::READY_NOW;
+    auto paf = kj::newPromiseAndFulfiller<void>();
+    auto fulfiller = std::make_shared<kj::Own<kj::PromiseFulfiller<void>>>(
+        kj::mv(paf.fulfiller));
+
+    engine_.cursor_activate(context.getParams().getBufferId(),
+        [fulfiller](bool) mutable {
+          (*fulfiller)->fulfill();
+        });
+
+    return kj::mv(paf.promise);
   }
 
   kj::Promise<void> cursorClear(CursorClearContext context) override {

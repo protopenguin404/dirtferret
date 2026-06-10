@@ -278,7 +278,7 @@ async fn dispatch_action(
         "cursor-activate" => {
             let mut r = core.cursor_activate_request();
             r.get().set_buffer_id(buf_id);
-            let _ = r.send();
+            let _ = r.send().promise.await;
         }
         "cursor-clear" => {
             let mut r = core.cursor_clear_request();

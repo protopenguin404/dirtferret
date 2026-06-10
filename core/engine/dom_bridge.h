@@ -22,6 +22,13 @@ public:
     void bounds(int node_id, std::function<void(DirtyRect)> callback);
     void text(int node_id, std::function<void(std::string)> callback);
 
+    // --- Activation (async, callback-based) ---
+    // Scroll node into view, fetch fresh quads, synthesize a click via CDP
+    // Input. Fetch and dispatch share one coordinate space (CSS px, viewport
+    // relative), so scroll position and stale cached bounds can't skew the
+    // click. Calls done(false) if the node is gone or has no visible geometry.
+    void activate_node(int node_id, std::function<void(bool)> done);
+
     // --- Visual rendering ---
     void highlight_node(int node_id, uint8_t r, uint8_t g, uint8_t b, float a);
     void clear_highlight();
@@ -57,6 +64,10 @@ private:
 
     // Ensure root_node_id_ is cached, then invoke continuation.
     void ensure_root(std::function<void()> continuation);
+
+    // Dispatch mouseMoved + mousePressed + mouseReleased at (x, y) via
+    // Input.dispatchMouseEvent. Coordinates are CSS px, viewport relative.
+    void dispatch_click(double x, double y, std::function<void(bool)> done);
 
     // Parse CDP box model quad into DirtyRect (bounding box of the quad).
     static DirtyRect box_model_to_rect(CefRefPtr<CefListValue> content_quad);

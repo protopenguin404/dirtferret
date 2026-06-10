@@ -32,20 +32,10 @@ Not merged to main yet.
 
 ## Known bugs (for next session)
 
-### BUG: cursor-activate clicks wrong location
-**Severity:** High
-**Symptom:** Pressing Enter on a highlighted element navigates to completely random/unrelated pages. E.g., clicking YouTube video links opens Granger Boxes or H&R Block.
-**Likely cause:** The click coordinates (center of element bounds from CDP `DOM.getBoxModel`) may be in the wrong coordinate space. Possibilities:
-1. CDP returns bounds in CSS pixels but CEF expects device pixels (or vice versa)
-2. CDP returns viewport-relative coords but the page is scrolled (need to add scroll offset)
-3. The `getBoxModel` content quad is relative to the document, but `SendMouseClickEvent` expects viewport-relative coordinates
-4. The cached element bounds are stale (from a different page/scroll position)
-**Where to look:**
-- `engine.cc:cursor_activate` — computes click coordinates from `bounds_x/bounds_y`
-- `dom_bridge.cc:box_model_to_rect` — converts CDP quad to rect
-- `dom_bridge.cc:element_at` — chains getNodeForLocation → getBoxModel → describeNode
-- Compare: what does `DOM.getBoxModel` actually return for a visible element? Log the coords and compare to what `SendMouseClickEvent` receives.
-**Debug approach:** Add logging in `cursor_activate` to print the element tag, bounds, and click coords. Then compare visually with where the element actually is on the page.
+### FIXED: cursor-activate clicks wrong location (2026-06-10, `dev/cursor-activate-cdp`)
+**Symptom was:** Pressing Enter on a highlighted element navigated to completely random/unrelated pages. E.g., clicking YouTube video links opened Granger Boxes or H&R Block.
+**Root cause (confirmed):** Hypotheses 2 + 4 from the original writeup, compounding. Cached element bounds were captured once at query time and never invalidated on scroll or reflow (fatal on lazy-loading pages like YouTube), and CDP viewport-relative coords were fed to `SendMouseClickEvent`, which expects view coordinates at dispatch time — so any scroll shifted every click by the scroll delta.
+**Fix:** Activation now happens entirely inside CDP with geometry re-fetched at click time (Puppeteer's recipe): `DOM.scrollIntoViewIfNeeded` → `DOM.getContentQuads` → `Input.dispatchMouseEvent` moved/pressed/released. See `plan.md` for the full rundown and A/B verification steps. New: `DomBridge::activate_node`, async `Engine::cursor_activate`.
 
 ### Other items to investigate
 - Shift+Tab for cursor-prev (BackTab key handling in input.rs)

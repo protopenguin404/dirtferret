@@ -98,7 +98,7 @@ public:
   void cursor_prev(int32_t buffer_id, std::function<void()> callback);
   void cursor_move_dir(int32_t buffer_id, int dx, int dy, bool extend,
                        std::function<void()> callback);
-  void cursor_activate(int32_t buffer_id);
+  void cursor_activate(int32_t buffer_id, std::function<void(bool)> callback);
   void cursor_clear(int32_t buffer_id);
   bool cursor_active(int32_t buffer_id) const;
 

@@ -794,20 +794,38 @@ void Engine::cursor_move_dir(int32_t buffer_id, int dx, int dy, bool extend,
   });
 }
 
-void Engine::cursor_activate(int32_t buffer_id) {
+void Engine::cursor_activate(int32_t buffer_id,
+                             std::function<void(bool)> callback) {
   auto it = impl_->buffers.find(buffer_id);
-  if (it == impl_->buffers.end()) return;
+  if (it == impl_->buffers.end()) {
+    if (callback) callback(false);
+    return;
+  }
   auto& cursor = it->second.cursor;
   if (!cursor.active || cursor.current_index < 0 ||
-      cursor.current_index >= (int)cursor.cached_elements.size()) return;
+      cursor.current_index >= (int)cursor.cached_elements.size() ||
+      !it->second.dom_bridge) {
+    if (callback) callback(false);
+    return;
+  }
 
+  // Click via CDP with geometry re-fetched at activation time. Cached bounds
+  // go stale on scroll/reflow, and CDP coords don't match the view space
+  // SendMouseClickEvent expects — node IDs are the only stable handle.
   auto& elem = cursor.cached_elements[cursor.current_index];
-  int cx = elem.bounds_x + (int)elem.bounds_width / 2;
-  int cy = elem.bounds_y + (int)elem.bounds_height / 2;
-
-  // Click: mouse down then up
-  send_mouse_event(buffer_id, 0/*down*/, cx, cy, 0/*left*/, 0/*no mods*/);
-  send_mouse_event(buffer_id, 1/*up*/, cx, cy, 0/*left*/, 0/*no mods*/);
+  it->second.dom_bridge->activate_node(
+      elem.node_id,
+      [this, buffer_id, cb = std::move(callback)](bool ok) {
+        if (!ok) {
+          std::cerr << "[engine] cursor_activate failed for buffer "
+                    << buffer_id << ", marking elements dirty" << std::endl;
+          auto it2 = impl_->buffers.find(buffer_id);
+          if (it2 != impl_->buffers.end()) {
+            it2->second.cursor.elements_dirty = true;
+          }
+        }
+        if (cb) cb(ok);
+      });
 }
 
 void Engine::cursor_clear(int32_t buffer_id) {
